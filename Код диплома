@@ -1,0 +1,610 @@
+!pip install kaggle -q
+
+from google.colab import files
+
+files.upload()
+
+!mkdir -p ~/.kaggle
+
+!cp kaggle.json ~/.kaggle/
+
+!chmod 600 ~/.kaggle/kaggle.json
+
+!kaggle datasets download -d aryashah2k/breast-ultrasound-images-dataset
+
+import os
+
+os.listdir()
+
+import os
+import shutil
+import random
+
+base_dir = "Dataset_BUSI_with_GT"
+
+output_dir = "dataset"
+
+classes = ["benign", "malignant"]
+
+for split in ["train", "val"]:
+
+    for cls in classes:
+
+        os.makedirs(
+            os.path.join(output_dir, split, cls),
+            exist_ok=True
+        )
+
+split_ratio = 0.8
+
+for cls in classes:
+
+    source_folder = os.path.join(base_dir, cls)
+
+    images = [
+        img for img in os.listdir(source_folder)
+        if img.endswith(".png")
+        and "_mask" not in img
+    ]
+
+    random.shuffle(images)
+
+    split_index = int(len(images) * split_ratio)
+
+    train_images = images[:split_index]
+    val_images = images[split_index:]
+
+    for image in train_images:
+
+        src = os.path.join(source_folder, image)
+
+        dst = os.path.join(
+            output_dir,
+            "train",
+            cls,
+            image
+        )
+
+        shutil.copy(src, dst)
+
+    for image in val_images:
+
+        src = os.path.join(source_folder, image)
+
+        dst = os.path.join(
+            output_dir,
+            "val",
+            cls,
+            image
+        )
+
+        shutil.copy(src, dst)
+
+print("Датасет успешно подготовлен.")
+
+for split in ["train", "val"]:
+
+    for cls in classes:
+
+        folder = os.path.join(output_dir, split, cls)
+
+        print(
+            split,
+            cls,
+            len(os.listdir(folder))
+        )
+
+# =========================================================
+# НЕЙРОСЕТЬ ДЛЯ ДИАГНОСТИКИ ОПУХОЛЕЙ
+# ResNet18 + PyTorch + Google Colab
+# =========================================================
+
+# =========================================================
+# ИМПОРТ БИБЛИОТЕК
+# =========================================================
+
+import torch
+import torch.nn as nn
+import torch.optim as optim
+
+import torchvision.transforms as transforms
+import torchvision.datasets as datasets
+
+from torchvision import models
+
+from torch.utils.data import DataLoader
+
+import matplotlib.pyplot as plt
+import numpy as np
+
+from sklearn.metrics import (
+    confusion_matrix,
+    classification_report,
+    accuracy_score
+)
+
+# =========================================================
+# GPU
+# =========================================================
+
+device = torch.device(
+    "cuda" if torch.cuda.is_available() else "cpu"
+)
+
+print("Устройство:", device)
+
+# =========================================================
+# PREPROCESSING
+# =========================================================
+
+train_transform = transforms.Compose([
+
+    transforms.Resize((224, 224)),
+
+    transforms.RandomHorizontalFlip(),
+
+    transforms.RandomRotation(10),
+
+    transforms.ToTensor(),
+
+    transforms.Normalize(
+        mean=[0.485, 0.456, 0.406],
+        std=[0.229, 0.224, 0.225]
+    )
+])
+
+val_transform = transforms.Compose([
+
+    transforms.Resize((224, 224)),
+
+    transforms.ToTensor(),
+
+    transforms.Normalize(
+        mean=[0.485, 0.456, 0.406],
+        std=[0.229, 0.224, 0.225]
+    )
+])
+
+# =========================================================
+# ЗАГРУЗКА ДАТАСЕТА
+# =========================================================
+
+train_dataset = datasets.ImageFolder(
+    root="dataset/train",
+    transform=train_transform
+)
+
+val_dataset = datasets.ImageFolder(
+    root="dataset/val",
+    transform=val_transform
+)
+
+# =========================================================
+# DATALOADER
+# =========================================================
+
+train_loader = DataLoader(
+    train_dataset,
+    batch_size=16,
+    shuffle=True
+)
+
+val_loader = DataLoader(
+    val_dataset,
+    batch_size=16,
+    shuffle=False
+)
+
+# =========================================================
+# КЛАССЫ
+# =========================================================
+
+class_names = train_dataset.classes
+
+print("Классы:", class_names)
+
+
+model = models.resnet18(pretrained=True)
+
+num_features = model.fc.in_features
+
+model.fc = nn.Linear(num_features, 2)
+
+model = model.to(device)
+
+criterion = nn.CrossEntropyLoss()
+
+optimizer = optim.Adam(
+    model.parameters(),
+    lr=0.0001
+)
+
+# =========================================================
+# ОБУЧЕНИЕ МОДЕЛИ
+# =========================================================
+
+epochs = 20
+
+train_losses = []
+
+train_accuracies = []
+
+for epoch in range(epochs):
+
+    model.train()
+
+    running_loss = 0.0
+
+    correct = 0
+
+    total = 0
+
+    for images, labels in train_loader:
+
+        images = images.to(device)
+        labels = labels.to(device)
+
+        optimizer.zero_grad()
+        outputs = model(images)
+        loss = criterion(outputs, labels)
+        loss.backward()
+        optimizer.step()
+        running_loss += loss.item()
+        _, predicted = torch.max(outputs, 1)
+
+        total += labels.size(0)
+
+        correct += (predicted == labels).sum().item()
+
+    epoch_loss = running_loss / len(train_loader)
+
+    epoch_accuracy = correct / total
+
+    train_losses.append(epoch_loss)
+
+    train_accuracies.append(epoch_accuracy)
+
+    print(f"\nЭпоха {epoch+1}/{epochs}")
+
+    print(f"Loss: {epoch_loss:.4f}")
+
+    print(f"Accuracy: {epoch_accuracy*100:.2f}%")
+
+# =========================================================
+# ГРАФИК LOSS
+# =========================================================
+
+plt.figure(figsize=(10, 5))
+
+plt.plot(train_losses)
+
+plt.title("График функции потерь")
+
+plt.xlabel("Эпоха")
+
+plt.ylabel("Loss")
+
+plt.grid()
+
+plt.show()
+
+# =========================================================
+# ГРАФИК ACCURACY
+# =========================================================
+
+plt.figure(figsize=(10, 5))
+
+plt.plot(train_accuracies)
+
+plt.title("Точность модели")
+
+plt.xlabel("Эпоха")
+
+plt.ylabel("Accuracy")
+
+plt.grid()
+
+plt.show()
+
+# =========================================================
+# ТЕСТИРОВАНИЕ
+# =========================================================
+
+model.eval()
+
+all_labels = []
+
+all_predictions = []
+
+with torch.no_grad():
+
+    for images, labels in val_loader:
+
+        images = images.to(device)
+
+        outputs = model(images)
+
+        _, predicted = torch.max(outputs, 1)
+
+        all_labels.extend(labels.numpy())
+
+        all_predictions.extend(predicted.cpu().numpy())
+
+# =========================================================
+# ACCURACY
+# =========================================================
+
+accuracy = accuracy_score(
+    all_labels,
+    all_predictions
+)
+
+print("\nИтоговая точность:")
+
+print(f"{accuracy*100:.2f}%")
+
+# =========================================================
+# CONFUSION MATRIX
+# =========================================================
+
+cm = confusion_matrix(
+    all_labels,
+    all_predictions
+)
+
+print("\nConfusion Matrix:")
+
+print(cm)
+
+# =========================================================
+# CLASSIFICATION REPORT
+# =========================================================
+
+report = classification_report(
+    all_labels,
+    all_predictions,
+    target_names=class_names
+)
+
+print("\nClassification Report:")
+
+print(report)
+
+# =========================================================
+# ВИЗУАЛИЗАЦИЯ CONFUSION MATRIX
+# =========================================================
+
+plt.figure(figsize=(6, 6))
+
+plt.imshow(cm, cmap="Blues")
+
+plt.title("Confusion Matrix")
+
+plt.colorbar()
+
+plt.xticks(
+    [0, 1],
+    class_names
+)
+
+plt.yticks(
+    [0, 1],
+    class_names
+)
+
+plt.xlabel("Предсказание")
+
+plt.ylabel("Истинное значение")
+
+for i in range(2):
+    for j in range(2):
+
+        plt.text(
+            j,
+            i,
+            cm[i, j],
+            ha="center",
+            va="center",
+            color="black",
+            fontsize=14
+        )
+
+plt.show()
+
+# =========================================================
+# СОХРАНЕНИЕ МОДЕЛИ
+# =========================================================
+
+torch.save(
+    model.state_dict(),
+    "medical_resnet18.pth"
+)
+
+print("\nМодель сохранена.")
+
+from google.colab import files
+
+files.download("medical_resnet18.pth")
+
+from google.colab import files
+
+uploaded = files.upload()
+
+# =========================================================
+# ИНТЕРФЕЙС ВРАЧА
+# Gradio + ResNet18
+# =========================================================
+
+# =========================================================
+# УСТАНОВКА GRADIO
+# =========================================================
+
+!pip install gradio -q
+
+# =========================================================
+# ИМПОРТ БИБЛИОТЕК
+# =========================================================
+
+import torch
+import torch.nn as nn
+
+import torchvision.transforms as transforms
+from torchvision import models
+
+from PIL import Image
+
+import gradio as gr
+
+# =========================================================
+# GPU
+# =========================================================
+
+device = torch.device(
+    "cuda" if torch.cuda.is_available() else "cpu"
+)
+
+print("Устройство:", device)
+
+# =========================================================
+# PREPROCESSING
+# =========================================================
+
+transform = transforms.Compose([
+
+    transforms.Resize((224, 224)),
+
+    transforms.ToTensor(),
+
+    transforms.Normalize(
+        mean=[0.485, 0.456, 0.406],
+        std=[0.229, 0.224, 0.225]
+    )
+])
+
+# =========================================================
+# СОЗДАНИЕ МОДЕЛИ
+# =========================================================
+
+model = models.resnet18(pretrained=False)
+
+num_features = model.fc.in_features
+
+model.fc = nn.Linear(num_features, 2)
+
+for param in model.parameters():
+    param.requires_grad = False
+
+for param in model.layer4.parameters():
+    param.requires_grad = True
+
+for param in model.fc.parameters():
+    param.requires_grad = True
+
+# =========================================================
+# ЗАГРУЗКА ОБУЧЕННОЙ МОДЕЛИ
+# =========================================================
+
+model.load_state_dict(
+    torch.load(
+        "medical_resnet18.pth",
+        map_location=device
+    )
+)
+
+model.eval()
+
+print("Модель успешно загружена")
+
+# =========================================================
+# КЛАССЫ
+# =========================================================
+
+class_names = [
+    "Доброкачественная опухоль",
+    "Злокачественная опухоль"
+]
+
+# =========================================================
+# ФУНКЦИЯ ПРЕДСКАЗАНИЯ
+# =========================================================
+
+def predict(image):
+
+    # PIL -> RGB
+    image = image.convert("RGB")
+
+    # preprocessing
+    image_tensor = transform(image)
+
+    # batch dimension
+    image_tensor = image_tensor.unsqueeze(0).to(device)
+
+    # inference
+    with torch.no_grad():
+
+        outputs = model(image_tensor)
+
+        probabilities = torch.softmax(outputs, dim=1)
+
+        predicted_class = torch.argmax(
+            probabilities,
+            dim=1
+        ).item()
+
+        confidence = probabilities[
+            0,
+            predicted_class
+        ].item()
+
+    diagnosis = class_names[predicted_class]
+
+    result = f"""
+РЕЗУЛЬТАТ АНАЛИЗА
+
+Диагноз:
+{diagnosis}
+
+Вероятность:
+{confidence * 100:.2f}%
+"""
+
+    return result
+
+# =========================================================
+# СОЗДАНИЕ ИНТЕРФЕЙСА
+# =========================================================
+
+interface = gr.Interface(
+
+    fn=predict,
+
+    inputs=gr.Image(
+        type="pil",
+        label="Загрузите медицинский снимок"
+    ),
+
+    outputs=gr.Textbox(
+        label="Результат диагностики",
+        lines=6
+    ),
+
+    title="Система поддержки принятия медицинских решений",
+
+    description="""
+Нейросетевая модель на основе ResNet18
+для диагностики опухолей молочной железы.
+
+Загрузите изображение УЗИ опухоли,
+после чего система выполнит анализ
+и определит вероятность
+злокачественного образования.
+""",
+
+    theme="soft"
+)
+
+# =========================================================
+# ЗАПУСК
+# =========================================================
+
+interface.launch(share=True)
